@@ -93,6 +93,18 @@ func Exp10() {
 	fmt.Println(s)                           // [1 7 8 9 10 4 5 6]
 }
 
+// 末尾截断
+func Exp11() { // s[:len(s)-1] 这种截断方式后面的部分不会被初始化，所以如果是指针一定要手动取消
+	s := []int{1, 2, 3, 4, 5, 6}
+	s = slices.Grow(s, 100)
+	s = s[:len(s)-1]
+	fmt.Println(s)     // [1 2 3 4 5]
+	fmt.Println(s[:9]) // [1 2 3 4 5 6 0 0 0] 6并没有被初始化掉
+	s = append(s, 7)   //
+	fmt.Println(s[:9]) //  [1 2 3 4 5 7 0 0 0]
+
+}
+
 func main() {
-	Exp10()
+	Exp11()
 }
