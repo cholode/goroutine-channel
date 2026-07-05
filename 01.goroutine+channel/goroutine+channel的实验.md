@@ -453,6 +453,50 @@ func chancap(c *hchan) int {
 
 ```
 
+### sudog 内部结构
+
+```go
+
+type sudog struct {
+	// 以下字段由当前 sudog 所阻塞的 channel 的 hchan.lock 保护。
+	// shrinkstack 依赖这一约束来处理涉及 channel 操作的 sudog。
+
+	g *g  // 被挂起的 goroutine
+
+	next *sudog  // 等待队列中的下一个 sudog
+	prev *sudog  // 等待队列中的上一个 sudog
+
+	elem maybeTraceablePtr  // 数据元素，可能指向栈（例如 channel 发送/接收的值）
+
+	// 以下字段永远不会被并发访问。
+	// 对于 channel，waitlink 只由对应的 g 访问。
+	// 对于信号量，所有字段（包括上面被保护的部分）只在持有 semaRoot 锁时访问。
+
+	acquiretime int64  // goroutine 进入等待队列的时间（纳秒）
+	releasetime int64  // goroutine 被唤醒的时间（纳秒）
+	ticket      uint32  // 信号量等待队列的顺序票号
+
+	// isSelect 表示 g 正在参与一个 select，因此需要 CAS g.selectDone 来赢得唤醒竞争。
+	isSelect bool
+
+	// success 表示通过 channel 进行的通信是否成功。
+	// 如果 goroutine 因为 channel 传递了值而被唤醒，则为 true；
+	// 如果因为 channel 关闭而被唤醒，则为 false。
+	success bool
+
+	// waiters 是 semaRoot 等待链表中除了头节点之外的等待者数量，
+	// 被压缩为 uint16 以利用未使用的空间。
+	// 只在链表头部节点有意义。
+	waiters uint16
+
+	parent   *sudog             // semaRoot 二叉堆中的父节点
+	waitlink *sudog             // goroutine 的等待链表（用于 channel）或 semaRoot 链表
+	waittail *sudog             // semaRoot 链表的尾节点
+	c        maybeTraceableChan // 阻塞所在的 channel
+}
+
+``` 
+
 
 ### Exp1() goroutine和channel的阻塞运行
 
