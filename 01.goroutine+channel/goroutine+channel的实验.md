@@ -497,6 +497,60 @@ type sudog struct {
 
 ``` 
 
+### dequeue 源码分析
+
+```go
+
+// waitq 是 Go runtime 中的双向等待队列，用于存放阻塞在 channel 上的 goroutine（封装为 sudog 结构体）
+// dequeue 从队列头部取出一个有效的 sudog 并返回；队列为空时返回 nil
+// 调用前提：调用方必须持有对应 channel 的互斥锁，保证链表操作的线程安全
+func (q *waitq) dequeue() *sudog {
+	// 外层无限循环：用于跳过 select 场景下的无效节点
+	// 同一个 goroutine 可能挂在多个 channel 的等待队列中，若已被其他 channel 唤醒则需跳过
+	for {
+		// 取当前队首节点
+		sgp := q.first
+		// 队列为空，无节点可取，直接返回 nil
+		if sgp == nil {
+			return nil
+		}
+
+		// 暂存队首节点的后继节点
+		y := sgp.next
+		if y == nil {
+			// 队列只有这一个节点：取出后队列变空，首尾指针同时置空
+			q.first = nil
+			q.last = nil
+		} else {
+			// 队列存在后续节点：将原队首从双向链表中完整摘除
+			y.prev = nil    // 新队首的前驱指针置空，断开与原队首的反向关联
+			q.first = y     // 更新队列头指针，指向原队首的下一个节点
+			sgp.next = nil  // 原队首节点的后继指针置空，标记为「已从队列移除」
+			                // 该标记用于 runtime 其他逻辑（如 dequeueSudoG）快速判断节点是否仍在队列中
+		}
+
+		// --------------------------
+		// select 竞态处理（核心逻辑）
+		// --------------------------
+		// isSelect 为 true 表示：这个 goroutine 是在 select 语句中阻塞的
+		// 它会同时加入所有 case 对应 channel 的等待队列，最终只能被其中一个 channel 唤醒
+		if sgp.isSelect {
+			// 原子 CAS 操作：尝试将 goroutine 的 select 唤醒标记从 0（未唤醒）改为 1（已唤醒）
+			// - 返回 true：本次操作成功抢占到唤醒权，该 sudog 有效
+			// - 返回 false：该 goroutine 已经被其他 channel 的队列唤醒，当前 sudog 是无效僵尸节点
+			if !sgp.g.selectDone.CompareAndSwap(0, 1) {
+				// 跳过无效节点，继续循环取下一个队首
+				continue
+			}
+		}
+
+		// 成功获取有效节点，返回
+		return sgp
+	}
+}
+
+```
+
 
 ### Exp1() goroutine和channel的阻塞运行
 
